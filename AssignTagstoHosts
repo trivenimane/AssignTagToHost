@@ -1,0 +1,367 @@
+var __global = System.getContext() || (function () { return this; }).call(null);
+var VROES = __global.__VROES || (__global.__VROES = System.getModule("com.vmware.pscoe.library.ecmascript").VROES());
+var Logger_1 = VROES.importLazy("com.vmware.pscoe.library.ts.logging/Logger");
+var HostConnector_1 = VROES.importLazy("com.vmware.pscoe.sbi.common.actions/hosttagging/services/HostConnector");
+
+var connector = new HostConnector_1._.HostConnector(vCenterName);
+System.log("Connector initialized");
+
+// Parse CSV content
+var content = HostFile.content.toString();
+var parsedCsv = connector.parseCsvContent(content);
+
+// Summary counters
+var summary = { processed: 0, skipped: 0, updated: 0, errors: 0 };
+
+// Fetch all hosts once (REST)
+var allHosts = connector.getAllHosts();
+
+// Loop through CSV rows (skip header if exists)
+for (var i = 0; i < parsedCsv.length; i++) {
+    try {
+        var row = parsedCsv[i];
+        if (!row || row.length < 4) continue;
+
+        var hostname = row[0].trim();
+        var dcTagName = row[1].trim();
+        var floorTagName = row[2].trim();
+        var rackTagName = row[3].trim();
+
+        System.log("Processing host: " + hostname);
+
+        // Find host in vCenter (case-insensitive)
+        var host = null;
+        for (var h = 0; h < allHosts.length; h++) {
+            if (allHosts[h].name.trim().toLowerCase() === hostname.toLowerCase()) {
+                host = allHosts[h];
+                break;
+            }
+        }
+
+        if (!host) {
+            System.warn("Host not found in vCenter: " + hostname);
+            summary.errors++;
+            continue;
+        }
+
+        // Dynamic ID for tagging
+        // var dynamicId = { id: host.host, type: "HostSystem" };
+        var dynamicId = {
+            id: host.host,
+            type: "HostSystem"
+        };
+        System.log("Prin the dynamicId : " + JSON.stringify(dynamicId));
+
+        //System.log("Category object: " + JSON.stringify(categoryObj));
+
+        // Fetch categories
+        var dcCategory = connector.getTagCategoryByName("DataCenter");
+        System.log('rint the dcCategory : ' + JSON.stringify(dcCategory));
+        var floorCategory = connector.getTagCategoryByName("Floor");
+        var rackCategory = connector.getTagCategoryByName("RackRow");
+
+        // Get or create tags
+        var dcTag = connector.getOrCreateTag(dcTagName, dcCategory);
+        var floorTag = connector.getOrCreateTag(floorTagName, floorCategory);
+        var rackTag = connector.getOrCreateTag(rackTagName, rackCategory);
+
+        // Get currently attached tags
+        var attachedTagsResponse = connector.taggingAssociationService.getAttachedTags({ body_request_body: { object_id: dynamicId } });
+        var attachedTags = attachedTagsResponse.body.value || [];
+
+        // Determine which tags are missing
+        // Determine which tags are missing
+        var missingTags = [];
+
+        if (attachedTags.indexOf(dcTag.id) === -1) {
+            missingTags.push(dcTag.id);
+        }
+
+        if (attachedTags.indexOf(floorTag.id) === -1) {
+            missingTags.push(floorTag.id);
+        }
+
+        if (attachedTags.indexOf(rackTag.id) === -1) {
+            missingTags.push(rackTag.id);
+        }
+
+
+
+        if (missingTags.length === 0) {
+            System.log("All tags already attached for host: " + hostname);
+            summary.skipped++;
+        } else {
+            // Attach missing tags
+            for (var m = 0; m < missingTags.length; m++) {
+                var attachResult = connector.taggingAssociationService.attachTagToObject({
+                    path_tag_id: missingTags[m],
+                    body_request_body: {
+                        object_id: {
+                            id: dynamicId.id,
+                            type: dynamicId.type
+                        }
+                    }
+                });
+
+                var status = attachResult.status || attachResult[0];
+                var body = attachResult.body || attachResult[1];
+                connector.checkResponse(status, body);
+
+                System.log("Attached tag " + missingTags[m] + " to " + hostname);
+            }
+
+            summary.updated++;
+        }
+
+        summary.processed++;
+
+    } catch (e) {
+        System.error("Error processing row " + i + ": " + e);
+        summary.errors++;
+    }
+}
+
+// Final summary
+System.log("========== Summary ==========");
+System.log("Total rows processed: " + summary.processed);
+System.log("Hosts skipped (all tags exist): " + summary.skipped);
+System.log("Hosts updated (tags attached): " + summary.updated);
+System.log("Rows with errors: " + summary.errors);
+
+
+------------------
+/*
+ * #%L
+ * common
+ * %%
+ * Copyright (C) 2020 - 2025 VMWARE
+ * %%
+ * This program is licensed under Technical Preview License by VMware.
+ * VMware shall own and retain all right, title and interest in and to the Intellectual Property Rights in the Technology Preview Software.
+ * ALL RIGHTS NOT EXPRESSLY GRANTED IN LICENSE ARE RESERVED TO VMWARE.
+ * VMware is under no obligation to support the Technology Preview Software in any way or to provide any Updates to Licensee.
+ * You should have received a copy of the Technical Preview License along with this program.  If not, see
+ * <https://flings.vmware.com/vrealize-build-tools/license>
+ * #L%
+ */
+/**
+ * @return {Any}
+ */
+
+var __global = System.getContext() || (function () {
+    return this;
+}).call(null);
+var VROES = __global.__VROES || (__global.__VROES = System.getModule("com.vmware.pscoe.library.ecmascript").VROES()), exports = {};
+var TaggingCategoryService_1 = VROES.importLazy("com.vmware.pscoe.library.ts.vsphere.cis.services/TaggingCategoryService");
+var TaggingTagService_1 = VROES.importLazy("com.vmware.pscoe.library.ts.vsphere.cis.services/TaggingTagService");
+var TaggingTagAssociationService_1 = VROES.importLazy("com.vmware.pscoe.library.ts.vsphere.cis.services/TaggingTagAssociationService");
+var VCenterHttpClient_1 = VROES.importLazy("com.vmware.pscoe.sbi.common.actions.addDisk.services.vc.connectors/VcBasicHttpClient");
+var HostConnector = /** @class */ (function () {
+    function HostConnector(vCenterRestHost) {
+        this.vCenterRestHost = vCenterRestHost;
+        this.httpClient = new VCenterHttpClient_1._.VcBasicHttpClient(vCenterRestHost);
+
+        this.taggingCategoryService = new TaggingCategoryService_1._.TaggingCategoryService(this.httpClient);
+        this.taggingService = new TaggingTagService_1._.TaggingTagService(this.httpClient);
+        this.taggingAssociationService = new TaggingTagAssociationService_1._.TaggingTagAssociationService(this.httpClient);
+    }
+
+    HostConnector.prototype.getTagCategoryById = function (tagCategoryId) {
+        var result = this.taggingCategoryService.getTaggingCategory({
+            'path_category_id': tagCategoryId
+        });
+        var status = result.status || result[0];
+        var body = result.body || result[1];
+        this.checkResponse(status, body);
+        return body.value;
+    };
+
+    HostConnector.prototype.parseCsvContent = function (csvContent) {
+        if (!csvContent)
+            return []; // Return an empty array if content is null or empty
+        return csvContent
+            .split("\n")
+            .slice(1)
+            .map(function (line) { return line.trim(); })
+            .filter(function (line) { return line !== ""; })
+            .map(function (line) { return line.split(",").map(function (item) { return item.trim(); }); });
+    };
+
+    HostConnector.prototype.getTagCategoryByName = function (tagCategoryName) {
+        var _this = this;
+        var tagCategoriesId = this.getTagCategoriesId();
+        return VROES.Shims.arrayFind(tagCategoriesId
+            .map(function (tagCategoryId) { return _this.getTagCategoryById(tagCategoryId); }), function (tagCategory) { return tagCategory.name === tagCategoryName; });
+    };
+
+    HostConnector.prototype.getTagCategoriesId = function () {
+        var result = this.taggingCategoryService.getTaggingCategories();
+        var status = result.status || result[0];
+        var body = result.body || result[1];
+        this.checkResponse(status, body);
+        return body.value;
+    };
+
+    HostConnector.prototype.checkResponse = function (status, body) {
+        if (status >= 300) {
+            throw new Error("ErrorCode: ".concat(status, ", ").concat(JSON.stringify(body)));
+        }
+    };
+    HostConnector.prototype.findHostByName = function (hostname) {
+        var allHosts = this.getAllHosts();
+
+        for (var i = 0; i < allHosts.length; i++) {
+            if (allHosts[i].name === hostname) {
+                return allHosts[i];
+            }
+        }
+        return null;
+    };
+
+    HostConnector.prototype.getAllHosts = function () {
+        var response = this.httpClient.request({
+            path: "/rest/vcenter/host",
+            method: "GET"
+        });
+
+        if (response.statusCode !== 200) {
+            throw "Failed to fetch hosts from vCenter";
+        }
+
+        var body = JSON.parse(response.content);
+
+        // body.value is an array of hosts
+        if (!Array.isArray(body.value)) {
+            return [body.value]; // wrap single object as array
+        }
+
+        return body.value;
+    };
+
+    HostConnector.prototype.getTagById = function (tagId) {
+        var result = this.taggingService.getTag({
+            'path_tag_id': tagId
+        });
+        var status = result.status || result[0];
+        var body = result.body || result[1];
+        this.checkResponse(status, body);
+        return body.value;
+    };
+    // HostConnector.prototype.getTagByName = function (tagName, categoryObj) {
+    //     var tagsId = this.getTagById(categoryObj.name);
+    //     return VROES.Shims.arrayFind(tagsId
+    //         .map(function (tagId) { return _this.getTagById(tagId); }),
+    //         function (tag) { return tag.category_id === categoryObj.id && tag.name === tagName; });
+    // };
+
+    HostConnector.prototype.getTagByName = function (tagName, categoryObj) {
+        var result = this.taggingService.getTagsForCategory({
+            path_category_id: categoryObj.id
+        });
+    };
+
+
+    HostConnector.prototype.isTagAlreadyAttached = function (dynamicId, tagId) {
+        var result = this.taggingAssociationService.getAttachedTags({
+            body_request_body: {
+                object_id: {
+                    id: dynamicId.id,
+                    type: dynamicId.type
+                }
+            }
+        });
+
+        var status = result.status || result[0];
+        var body = result.body || result[1];
+        this.checkResponse(status, body);
+
+        var attachedTagIds = body.value || [];
+
+        return attachedTagIds.indexOf(tagId) !== -1;
+    };
+    /**
+ * Get a tag by name in a category, or create it if it doesn't exist
+ * @param {string} tagName - Name of the tag
+ * @param {object} categoryObj - Tag category object { id, name, ... }
+ * @returns {object} Tag object { id, name, category_id, ... }
+ */
+    HostConnector.prototype.getOrCreateTag = function (tagName, categoryObj) {
+        if (!categoryObj || !categoryObj.id) {
+            throw "Invalid category object provided for tag: " + tagName;
+        }
+
+        // Step 1: Fetch all tags for this category
+        var result = this.taggingService.getTagsForCategory({
+            path_category_id: categoryObj.id,
+            "query_~action": "list-tags-for-category"
+        });
+
+        var status = result.status || result[0];
+        var body = result.body || result[1];
+        this.checkResponse(status, body);
+
+        var tagsInCategory = body.value || [];
+
+        // Step 2: Check if the tag already exists
+        for (var i = 0; i < tagsInCategory.length; i++) {
+            var tagId = tagsInCategory[i];
+            var tagDetail = this.taggingService.getTag({ path_tag_id: tagId });
+            var tagStatus = tagDetail.status || tagDetail[0];
+            var tagBody = tagDetail.body || tagDetail[1];
+            this.checkResponse(tagStatus, tagBody);
+
+            if (tagBody.value.name === tagName) {
+                System.log("Found existing tag: " + tagName + " in category: " + categoryObj.name);
+                return tagBody.value; // Return the tag object
+            }
+        }
+
+        var createResult = this.taggingService.createTag({
+            body_request_body: {
+                create_spec: {
+                    name: tagName,
+                    description: "",
+                    category_id: categoryObj.id
+                }
+            }
+        });
+
+
+
+        var createStatus = createResult.status || createResult[0];
+        var createBody = createResult.body || createResult[1];
+        this.checkResponse(createStatus, createBody);
+
+        var newTagId = createBody.value; // createTag returns the tag ID
+        var newTag = this.getTagById(newTagId);
+
+        System.log("Created new tag: " + newTag.name + " in category: " + categoryObj.name);
+        return newTag;
+
+    };
+
+
+    HostConnector.prototype.getAttachedTagIds = function (dynamicId) {
+        var result = this.taggingAssociationService.getAttachedTags({
+            body_request_body: {
+                object_id: {
+                    id: dynamicId.id,
+                    type: dynamicId.type
+                }
+            }
+        });
+
+        var status = result.status || result[0];
+        var body = result.body || result[1];
+        this.checkResponse(status, body);
+
+        return body.value || [];
+    };
+
+
+
+    return HostConnector;
+}());
+exports.HostConnector = HostConnector;
+return exports;
+
